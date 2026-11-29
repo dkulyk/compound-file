@@ -24,6 +24,12 @@ final class CompoundFile
     private const MINI_STREAM_CACHE_BLOCKS = 16;
     private const CHAIN_CACHE_ENTRIES = 1024;
     private const CHAIN_CACHE_SECTORS = 32768;
+    /**
+     * Average path bytes allowed per directory record. Paths are materialized for
+     * every entry, so deep nesting would otherwise cost memory quadratic in the
+     * directory size. 2048 bytes is 64 levels of maximum-length names on average.
+     */
+    private const MAX_PATH_BYTES_PER_ENTRY = 2048;
 
     private RandomAccessReader $reader;
     private int $openStreams = 0;
@@ -361,23 +367,69 @@ final class CompoundFile
                 $remaining -= $length;
             }
         }
-        $this->indexDirectoryTree($root);
+        $parentKeys = $this->indexDirectoryTree($root);
         $root->setPath('');
         $this->entriesByPath[''] = $root;
-        $reachable = [];
-        foreach ($this->entriesByPath as $entry) {
-            $reachable[$entry->getId()] = true;
-        }
-        $this->entries = array_intersect_key($this->entries, $reachable);
+        $this->entries = array_intersect_key($this->entries, $parentKeys + [$root->getId() => '']);
         // Preserve directory-record order, as exposed by getEntries().
+        foreach ($this->entries as $id => $entry) {
+            if ($entry !== $root) {
+                $this->childrenByPath[$parentKeys[$id]][] = $entry;
+            }
+        }
+        $this->assertDisjointStreamChains();
+    }
+
+    /**
+     * Rejects files in which two streams share a sector.
+     *
+     * Overlapping chains are never produced by a conforming writer, and they let a
+     * small file expand without limit when every stream is read or the file is
+     * rewritten. Only links needed for each stream's declared size are walked. A
+     * chain that is broken or cycles simply stops here: reading that stream
+     * reports the precise error, as before.
+     */
+    private function assertDisjointStreamChains(): void
+    {
+        $regular = str_repeat("\0", count($this->fat));
+        foreach ($this->miniStreamSectors as $sector) {
+            $regular[$sector] = "\1";
+        }
+        $mini = str_repeat("\0", count($this->miniFat));
         foreach ($this->entries as $entry) {
-            if ($entry === $root) {
+            $size = $entry->getSize();
+            if (!$entry->isStream() || $size === 0) {
                 continue;
             }
-            $path = $this->normalizePath($entry->getPath());
-            $separator = strrpos($path, '/');
-            $parent = $separator === false ? '' : substr($path, 0, $separator);
-            $this->childrenByPath[$parent][] = $entry;
+            if ($size < $this->miniCutoff) {
+                $this->claimChain($mini, $this->miniFat, $entry->getStartSector(), intdiv($size + $this->miniSectorSize - 1, $this->miniSectorSize));
+            } else {
+                $this->claimChain($regular, $this->fat, $entry->getStartSector(), intdiv($size + $this->sectorSize - 1, $this->sectorSize));
+            }
+        }
+    }
+
+    /** @param array<int, int> $table */
+    private function claimChain(string &$claimed, array $table, int $start, int $units): void
+    {
+        $current = $start;
+        for ($walked = 0; $walked < $units && $current !== SectorChain::END; $walked++) {
+            // Every marker is at or above DIFAT; a broken link ends the walk.
+            if ($current >= SectorChain::DIFAT || !isset($table[$current])) {
+                return;
+            }
+            if ($claimed[$current] !== "\0") {
+                // Rare, so tell a cycle in this chain from another stream's sector
+                // by walking this chain again up to here.
+                for ($unit = $start, $step = 0; $step < $walked; $unit = $table[$unit], $step++) {
+                    if ($unit === $current) {
+                        return;
+                    }
+                }
+                throw new CfbfException('Streams share sectors; sector chains overlap.');
+            }
+            $claimed[$current] = "\1";
+            $current = $table[$current];
         }
     }
 
@@ -426,6 +478,11 @@ final class CompoundFile
             $low = $fields['sizeLow'];
             $high = $fields['sizeHigh'];
             $size = $this->majorVersion === 3 ? $low : $this->combine64($low, $high);
+            // No stream can hold more bytes than its container; rejecting larger
+            // sizes also keeps every later offset computation inside int range.
+            if ($type === DirectoryEntry::TYPE_STREAM && $size > $this->reader->size()) {
+                throw new CfbfException(sprintf('Stream "%s" declares a size larger than the compound file.', $name));
+            }
             $creationFileTime = FileTime::ticks($fields['creationLow'], $fields['creationHigh']);
             $modifiedFileTime = FileTime::ticks($fields['modifiedLow'], $fields['modifiedHigh']);
             $entry = new DirectoryEntry(
@@ -460,13 +517,18 @@ final class CompoundFile
     /**
      * Assigns paths to every entry reachable from the root using an explicit
      * stack, so degenerate sibling lists cannot exhaust the call stack.
+     *
+     * @return array<int, string> Normalized parent path of each reachable non-root entry, by ID.
      */
-    private function indexDirectoryTree(DirectoryEntry $root): void
+    private function indexDirectoryTree(DirectoryEntry $root): array
     {
         $seen = [$root->getId() => true];
-        $stack = [[$root->childId, '']];
+        $parentKeys = [];
+        $pathBytes = 0;
+        $pathBudget = count($this->entries) * self::MAX_PATH_BYTES_PER_ENTRY;
+        $stack = [[$root->childId, '', '']];
         while ($stack !== []) {
-            [$id, $parent] = array_pop($stack);
+            [$id, $parent, $parentKey] = array_pop($stack);
             if ($id === self::NONE) {
                 continue;
             }
@@ -479,18 +541,25 @@ final class CompoundFile
             $seen[$id] = true;
             $entry = $this->entries[$id];
             $path = $parent === '' ? $entry->getName() : $parent . '/' . $entry->getName();
+            $pathBytes += strlen($path);
+            if ($pathBytes > $pathBudget) {
+                throw new CfbfException('Directory tree is nested too deeply.');
+            }
             $entry->setPath($path);
             $normalizedPath = $this->normalizePath($path);
             if (isset($this->entriesByPath[$normalizedPath])) {
                 throw new CfbfException('Directory contains duplicate entry paths.');
             }
             $this->entriesByPath[$normalizedPath] = $entry;
-            $stack[] = [$entry->rightId, $parent];
-            $stack[] = [$entry->leftId, $parent];
+            $parentKeys[$id] = $parentKey;
+            $stack[] = [$entry->rightId, $parent, $parentKey];
+            $stack[] = [$entry->leftId, $parent, $parentKey];
             if ($entry->isStorage()) {
-                $stack[] = [$entry->childId, $path];
+                $stack[] = [$entry->childId, $path, $normalizedPath];
             }
         }
+
+        return $parentKeys;
     }
 
     private function readRegularChain(int $start, ?int $limit = null): string

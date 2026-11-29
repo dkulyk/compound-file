@@ -6,6 +6,24 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Deeply nested storages no longer cost memory quadratic in the directory
+  size. Every entry's path repeats its ancestors' names, so a 1 MiB file of
+  nested storages needed about 3 GiB. The parser now rejects a directory whose
+  paths average more than 2048 bytes per entry, which is 64 levels of
+  maximum-length names.
+- A stream that declares a size larger than the compound file is rejected at
+  open. Before, a version 4 size near `PHP_INT_MAX` overflowed an offset
+  calculation and threw `TypeError` instead of `CfbfException`.
+- Files in which two streams share sectors are rejected at open. Overlapping
+  chains let a small file expand without limit when its streams were read or
+  the file was rewritten; a 324 KiB file rewrote to 125 MiB. Broken or cyclic
+  chains are still reported when the affected stream is read.
+- The stream wrapper opens only plain filesystem paths and `file://` URLs as
+  the container. Other wrappers, such as `phar://`, `php://`, `data:` or a
+  nested `ole2://`, are refused.
+
 ### Changed
 
 - The Composer package no longer ships tests, development tools, CI

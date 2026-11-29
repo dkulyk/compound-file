@@ -115,6 +115,28 @@ final class StreamWrapperTest extends TestCase
         unlink($file);
     }
 
+    public function testOpensOnlyLocalContainerPaths(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'ole2-');
+        file_put_contents($file, FixtureBuilder::regular());
+        StreamWrapper::register();
+
+        try {
+            $handle = fopen(StreamWrapper::url('file://' . $file, 'Data'), 'rb');
+            self::assertIsResource($handle);
+            fclose($handle);
+
+            foreach (['php://filter/resource=' . $file, 'compress.zlib://' . $file, StreamWrapper::url($file, 'Data'), 'data:,x'] as $container) {
+                self::assertFalse(@fopen(StreamWrapper::url($container, 'Data'), 'rb'), $container);
+                self::assertFalse(@fopen('ole2://' . $container . '#Data', 'rb'), $container);
+                self::assertFalse(file_exists(StreamWrapper::url($container, 'Data')), $container);
+                self::assertFalse(@opendir(StreamWrapper::directoryUrl($container)), $container);
+            }
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function testSupportsFragmentStyleUrl(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'ole2-');

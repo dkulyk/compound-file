@@ -364,6 +364,73 @@ final class ValidationTest extends TestCase
         yield 'second root entry' => [66, chr(5)];
     }
 
+    public function testRejectsStreamSizeLargerThanTheFile(): void
+    {
+        $bytes = FixtureBuilder::regular();
+        $bytes = substr_replace($bytes, pack('V', strlen($bytes) + 1), self::DIRECTORY_SECOND_ENTRY + 120, 4);
+
+        $this->expectException(CfbfException::class);
+        $this->expectExceptionMessage('declares a size larger than the compound file');
+        $this->parse($bytes);
+    }
+
+    public function testVersion4StreamSizeNearPhpIntMaxIsRejectedAsCfbfException(): void
+    {
+        $resource = fopen('php://temp', 'w+b');
+        self::assertIsResource($resource);
+        CompoundFileWriter::create(4)->setStreamContents('Big', str_repeat('x', 8192))->saveToResource($resource);
+        rewind($resource);
+        $bytes = (string) stream_get_contents($resource);
+        fclose($resource);
+        // Directory sector 0 follows the 4096-byte header; entry 1 is the stream.
+        $bytes = substr_replace($bytes, pack('V2', 0xFFFFFFFF, 0x7FFFFFFF), 4096 + 128 + 120, 8);
+
+        $this->expectException(CfbfException::class);
+        $this->expectExceptionMessage('declares a size larger than the compound file');
+        $this->parse($bytes)->getStreamContents('Big');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function overlappingChainFixtures(): iterable
+    {
+        yield 'regular' => ['regular'];
+        yield 'mini' => ['mini'];
+    }
+
+    #[DataProvider('overlappingChainFixtures')]
+    public function testRejectsStreamsSharingSectors(string $fixture): void
+    {
+        // A second stream that points at the first one's chain: every stream read,
+        // or a rewrite, would otherwise copy the same sectors again.
+        $bytes = FixtureBuilder::$fixture();
+        $copy = substr(FixtureBuilder::$fixture('Copy'), self::DIRECTORY_SECOND_ENTRY, 128);
+        $bytes = substr_replace($bytes, $copy, self::DIRECTORY_SECOND_ENTRY + 128, 128);
+        $bytes = substr_replace($bytes, pack('V', 2), self::DIRECTORY_SECOND_ENTRY + 72, 4);
+
+        $this->expectException(CfbfException::class);
+        $this->expectExceptionMessage('sector chains overlap');
+        $this->parse($bytes);
+    }
+
+    public function testReadsModeratelyNestedStorages(): void
+    {
+        $path = implode('/', array_fill(0, 100, str_repeat('N', 31)));
+        $file = $this->roundTrip(CompoundFileWriter::create()->createStorage($path)->setStreamContents($path . '/Data', 'deep'));
+
+        self::assertSame('deep', $file->getStreamContents($path . '/Data'));
+    }
+
+    public function testRejectsDirectoryPathsThatGrowQuadratically(): void
+    {
+        // Each nested storage repeats every ancestor name in its path, so without
+        // a budget a 1 MiB directory of nested storages needs gigabytes of paths.
+        $path = implode('/', array_fill(0, 200, str_repeat('N', 31)));
+
+        $this->expectException(CfbfException::class);
+        $this->expectExceptionMessage('Directory tree is nested too deeply.');
+        $this->roundTrip(CompoundFileWriter::create()->createStorage($path));
+    }
+
     public function testMissingStreamReturnsNullAndFalse(): void
     {
         $file = $this->parse(FixtureBuilder::regular());
