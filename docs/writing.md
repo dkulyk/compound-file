@@ -29,6 +29,11 @@ Paths use `/` or `\` separators and are matched case-insensitively. Each entry
 name is limited to 31 UTF-16 code units and cannot contain `:`, `!`, `/`, `\`,
 or a null byte, as required by CFBF.
 
+Saving enforces the reader's [directory path budget](reading.md#memory-use),
+measured using the UTF-8 names that will be serialized. Exceeding it throws
+`CfbfException` before replacing a destination file or truncating an output
+resource. You can reduce the model's nesting and save again.
+
 ## Modifying an existing file
 
 Opening an existing container imports its directory and metadata. Stream bytes

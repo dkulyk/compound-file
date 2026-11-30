@@ -420,15 +420,21 @@ final class ValidationTest extends TestCase
         self::assertSame('deep', $file->getStreamContents($path . '/Data'));
     }
 
-    public function testRejectsDirectoryPathsThatGrowQuadratically(): void
+    /** @return iterable<string, array{int, string}> */
+    public static function excessiveDirectoryPaths(): iterable
+    {
+        yield 'ASCII' => [200, str_repeat('N', 31)];
+        yield 'UTF-8' => [50, str_repeat('界', 31)];
+    }
+
+    #[DataProvider('excessiveDirectoryPaths')]
+    public function testRejectsDirectoryPathsThatGrowQuadratically(int $depth, string $name): void
     {
         // Each nested storage repeats every ancestor name in its path, so without
         // a budget a 1 MiB directory of nested storages needs gigabytes of paths.
-        $path = implode('/', array_fill(0, 200, str_repeat('N', 31)));
-
         $this->expectException(CfbfException::class);
         $this->expectExceptionMessage('Directory tree is nested too deeply.');
-        $this->roundTrip(CompoundFileWriter::create()->createStorage($path));
+        $this->parse(FixtureBuilder::nestedStorages($depth, $name));
     }
 
     public function testMissingStreamReturnsNullAndFalse(): void

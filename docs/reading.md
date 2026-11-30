@@ -45,6 +45,13 @@ Two caches are bounded per parser:
 Neither limit bounds total parser memory: the allocation tables themselves
 scale with the file size.
 
+Materialized directory paths have a total budget of 2048 UTF-8 bytes per
+non-empty directory record, including the root. Opening a file that exceeds
+this budget throws `CfbfException`. The budget prevents deeply nested paths
+from consuming quadratic memory; it is not a fixed number of storage levels.
+Longer UTF-8 names consume the budget faster. The writer checks the same
+budget before saving.
+
 ## Existing PHP resource
 
 ```php

@@ -585,6 +585,71 @@ final class CompoundFileWriterTest extends TestCase
         }
     }
 
+    public function testRejectsExcessivePathsBeforeTruncatingOutput(): void
+    {
+        foreach ([[200, 'N'], [50, '界']] as [$depth, $character]) {
+            $path = implode('/', array_fill(0, $depth, str_repeat($character, 31)));
+            $writer = CompoundFileWriter::create()->createStorage($path);
+            $resource = fopen('php://temp', 'w+b');
+            self::assertIsResource($resource);
+            fwrite($resource, 'existing output');
+            try {
+                $writer->saveToResource($resource);
+                self::fail('An excessive directory path budget was accepted.');
+            } catch (CfbfException $exception) {
+                self::assertSame('Directory tree is nested too deeply.', $exception->getMessage());
+                rewind($resource);
+                self::assertSame('existing output', stream_get_contents($resource));
+            } finally {
+                fclose($resource);
+            }
+        }
+    }
+
+    public function testPathBudgetUsesSerializedAncestorNames(): void
+    {
+        // Dotless i folds to ASCII I, so the caller's parent path is shorter
+        // in UTF-8 than the names that will be serialized and read back.
+        $path = implode('/', array_fill(0, 65, str_repeat('ı', 31)));
+        $writer = CompoundFileWriter::create()->createStorage($path);
+        $writer->setStreamContents(mb_strtoupper($path, 'UTF-8') . '/Data', 'data');
+
+        $resource = fopen('php://temp', 'w+b');
+        self::assertIsResource($resource);
+        try {
+            $this->expectException(CfbfException::class);
+            $this->expectExceptionMessage('Directory tree is nested too deeply.');
+            $writer->saveToResource($resource);
+        } finally {
+            fclose($resource);
+        }
+    }
+
+    public function testExcessivePathsDoNotReplaceDestinationFile(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'compound-path-budget-');
+        self::assertIsString($path);
+        file_put_contents($path, 'existing destination');
+        $storage = implode('/', array_fill(0, 50, str_repeat('界', 31)));
+        try {
+            CompoundFileWriter::create()->createStorage($storage)->save($path);
+            self::fail('An excessive directory path budget was accepted.');
+        } catch (CfbfException $exception) {
+            self::assertSame('Directory tree is nested too deeply.', $exception->getMessage());
+            self::assertSame('existing destination', file_get_contents($path));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function testRoundTripsUnicodePathsWithinBudget(): void
+    {
+        $path = implode('/', array_fill(0, 40, str_repeat('界', 31)));
+        $file = $this->roundTrip(CompoundFileWriter::create()->createStorage($path)->setStreamContents($path . '/Data', 'deep'));
+
+        self::assertSame('deep', $file->getStreamContents($path . '/Data'));
+    }
+
     private function roundTrip(CompoundFileWriter $writer): CompoundFile
     {
         $resource = fopen('php://temp/maxmemory:1048576', 'w+b');

@@ -42,6 +42,22 @@ final class DirectoryTreeBuilder
             $tree[$parentId]->child = $this->buildSiblingTree($ids, $entries, $tree);
         }
 
+        $budget = new DirectoryPathBudget(count($entries));
+        $stack = [[$tree[0]->child, 0]];
+        while ($stack !== []) {
+            [$id, $parentBytes] = array_pop($stack);
+            if ($id === self::NONE) {
+                continue;
+            }
+            // Use serialized ancestor names, which can differ from the caller's
+            // path spelling after a case-insensitive parent lookup.
+            $pathBytes = $parentBytes + ($parentBytes === 0 ? 0 : 1) + strlen($entries[$id]->name);
+            $budget->add($pathBytes);
+            $stack[] = [$tree[$id]->left, $parentBytes];
+            $stack[] = [$tree[$id]->right, $parentBytes];
+            $stack[] = [$tree[$id]->child, $pathBytes];
+        }
+
         return $tree;
     }
 
