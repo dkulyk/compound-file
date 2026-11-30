@@ -137,6 +137,34 @@ final class StreamWrapperTest extends TestCase
         }
     }
 
+    public function testRejectsNonAlphabeticWrapperSchemesBeforeOpeningThem(): void
+    {
+        $wrapper = new class () {
+            public mixed $context = null;
+            public static bool $opened = false;
+
+            public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+            {
+                self::$opened = true;
+                return false;
+            }
+        };
+        StreamWrapper::register();
+        foreach (['1probe', '+probe', '.probe', '-probe'] as $scheme) {
+            self::assertTrue(stream_wrapper_register($scheme, $wrapper::class));
+            try {
+                $container = $scheme . '://payload';
+                self::assertFalse(@fopen(StreamWrapper::url($container, 'Data'), 'rb'));
+                self::assertFalse(@fopen('ole2://' . $container . '#Data', 'rb'));
+                self::assertFalse(file_exists(StreamWrapper::url($container, 'Data')));
+                self::assertFalse(@opendir(StreamWrapper::directoryUrl($container)));
+                self::assertFalse($wrapper::$opened, 'The container wrapper must never be invoked.');
+            } finally {
+                stream_wrapper_unregister($scheme);
+            }
+        }
+    }
+
     public function testSupportsFragmentStyleUrl(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'ole2-');

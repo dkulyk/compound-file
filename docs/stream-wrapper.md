@@ -18,6 +18,10 @@ $url = StreamWrapper::url('/documents/example.xls', 'ObjectPool/Object 1');
 $handle = fopen($url, 'rb');
 ```
 
+Container paths must be plain filesystem paths or `file://` URLs. Other PHP
+stream wrappers, including nested `ole2://` URLs, are rejected before opening
+the container. This restriction also applies to directory and stat operations.
+
 Storages are exposed as read-only directories:
 
 ```php

@@ -291,7 +291,7 @@ final class CompoundFileWriter
             throw new \InvalidArgumentException('Expected a PHP stream resource.');
         }
         $metadata = stream_get_meta_data($resource);
-        if (empty($metadata['seekable']) || @fseek($resource, 0) !== 0 || !@ftruncate($resource, 0)) {
+        if (empty($metadata['seekable']) || @fseek($resource, 0) !== 0) {
             throw new CfbfException('The output must be a writable, seekable stream.');
         }
         $this->write($resource);
@@ -398,6 +398,10 @@ final class CompoundFileWriter
             $difatStart,
             $difatSectorCount,
         );
+        // Validate the directory before discarding an existing output resource.
+        if (!@ftruncate($resource, 0)) {
+            throw new CfbfException('The output must be a writable, seekable stream.');
+        }
         $this->writeAll($resource, str_pad($header, $sectorSize, "\0"));
 
         $directory = '';

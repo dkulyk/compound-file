@@ -225,7 +225,7 @@ final class StreamWrapper
      */
     private static function isLocalPath(string $file): bool
     {
-        if (preg_match('~^([a-z][a-z0-9+.-]*)://~i', $file, $match) === 1) {
+        if (preg_match('~^([a-z0-9+.-]+)://~i', $file, $match) === 1) {
             return strtolower($match[1]) === 'file';
         }
 

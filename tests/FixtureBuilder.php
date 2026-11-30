@@ -6,6 +6,23 @@ namespace DK\CompoundFile\Tests;
 
 final class FixtureBuilder
 {
+    public static function nestedStorages(int $depth, string $name): string
+    {
+        $directory = self::entry('Root Entry', 5, 0xFFFFFFFF, 0xFFFFFFFF, 1, 0xFFFFFFFE, 0);
+        for ($id = 1; $id <= $depth; $id++) {
+            $directory .= self::entry($name, 1, 0xFFFFFFFF, 0xFFFFFFFF, $id === $depth ? 0xFFFFFFFF : $id + 1, 0xFFFFFFFE, 0);
+        }
+        $sectorCount = intdiv(strlen($directory) + 511, 512);
+        $fat = [];
+        for ($sector = 0; $sector < $sectorCount; $sector++) {
+            $fat[] = $sector === $sectorCount - 1 ? 0xFFFFFFFE : $sector + 1;
+        }
+        $fat[] = 0xFFFFFFFD;
+
+        return self::header($sectorCount, 0, 0xFFFFFFFE, 1)
+            . str_pad($directory, $sectorCount * 512, "\0") . self::fat($fat);
+    }
+
     public static function regular(string $name = 'Data'): string
     {
         $payload = str_repeat('OLE2', 1024); // 4096 bytes: stored in the regular FAT.

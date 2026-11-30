@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DK\CompoundFile;
 
 use DK\CompoundFile\Exception\CfbfException;
+use DK\CompoundFile\Internal\DirectoryPathBudget;
 use DK\CompoundFile\Internal\PathNormalizer;
 use DK\CompoundFile\Internal\RandomAccessReader;
 use DK\CompoundFile\Internal\SectorChain;
@@ -24,12 +25,6 @@ final class CompoundFile
     private const MINI_STREAM_CACHE_BLOCKS = 16;
     private const CHAIN_CACHE_ENTRIES = 1024;
     private const CHAIN_CACHE_SECTORS = 32768;
-    /**
-     * Average path bytes allowed per directory record. Paths are materialized for
-     * every entry, so deep nesting would otherwise cost memory quadratic in the
-     * directory size. 2048 bytes is 64 levels of maximum-length names on average.
-     */
-    private const MAX_PATH_BYTES_PER_ENTRY = 2048;
 
     private RandomAccessReader $reader;
     private int $openStreams = 0;
@@ -524,8 +519,7 @@ final class CompoundFile
     {
         $seen = [$root->getId() => true];
         $parentKeys = [];
-        $pathBytes = 0;
-        $pathBudget = count($this->entries) * self::MAX_PATH_BYTES_PER_ENTRY;
+        $pathBudget = new DirectoryPathBudget(count($this->entries));
         $stack = [[$root->childId, '', '']];
         while ($stack !== []) {
             [$id, $parent, $parentKey] = array_pop($stack);
@@ -541,10 +535,7 @@ final class CompoundFile
             $seen[$id] = true;
             $entry = $this->entries[$id];
             $path = $parent === '' ? $entry->getName() : $parent . '/' . $entry->getName();
-            $pathBytes += strlen($path);
-            if ($pathBytes > $pathBudget) {
-                throw new CfbfException('Directory tree is nested too deeply.');
-            }
+            $pathBudget->add(strlen($path));
             $entry->setPath($path);
             $normalizedPath = $this->normalizePath($path);
             if (isset($this->entriesByPath[$normalizedPath])) {

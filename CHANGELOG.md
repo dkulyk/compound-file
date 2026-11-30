@@ -11,8 +11,9 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deeply nested storages no longer cost memory quadratic in the directory
   size. Every entry's path repeats its ancestors' names, so a 1 MiB file of
   nested storages needed about 3 GiB. The parser now rejects a directory whose
-  paths average more than 2048 bytes per entry, which is 64 levels of
-  maximum-length names.
+  paths average more than 2048 UTF-8 bytes per entry (including the root in
+  the entry count). The writer enforces the same budget before writing;
+  this is a byte budget, not a fixed nesting-depth limit.
 - A stream that declares a size larger than the compound file is rejected at
   open. Before, a version 4 size near `PHP_INT_MAX` overflowed an offset
   calculation and threw `TypeError` instead of `CfbfException`.
@@ -22,7 +23,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chains are still reported when the affected stream is read.
 - The stream wrapper opens only plain filesystem paths and `file://` URLs as
   the container. Other wrappers, such as `phar://`, `php://`, `data:` or a
-  nested `ole2://`, are refused.
+  nested `ole2://`, are refused, including registered schemes beginning with
+  a digit, `+`, `-`, or `.`.
 
 ### Changed
 
