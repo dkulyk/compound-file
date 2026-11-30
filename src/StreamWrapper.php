@@ -199,7 +199,7 @@ final class StreamWrapper
             }
             $file = rawurldecode(substr($path, $schemePosition + 3, $fragmentPosition - $schemePosition - 3));
             $entry = rawurldecode(substr($path, $fragmentPosition + 1));
-            if ($file === '' || $entry === '') {
+            if ($file === '' || $entry === '' || !self::isLocalPath($file)) {
                 return null;
             }
             return ['file' => $file, 'entry' => $entry];
@@ -207,7 +207,7 @@ final class StreamWrapper
 
         $encodedFile = ltrim(substr($path, $schemePosition + 3, $queryPosition - $schemePosition - 3), '/');
         $file = rawurldecode($encodedFile);
-        if ($file === '') {
+        if ($file === '' || !self::isLocalPath($file)) {
             return null;
         }
         parse_str(substr($path, $queryPosition + 1), $query);
@@ -215,5 +215,20 @@ final class StreamWrapper
             return null;
         }
         return ['file' => $file, 'entry' => $query[$entryParameter]];
+    }
+
+    /**
+     * Accepts plain filesystem paths and file:// URLs only.
+     *
+     * The container path is handed to fopen(), so without this check a URL built
+     * from user input could reach remote, phar://, php:// or nested ole2:// streams.
+     */
+    private static function isLocalPath(string $file): bool
+    {
+        if (preg_match('~^([a-z][a-z0-9+.-]*)://~i', $file, $match) === 1) {
+            return strtolower($match[1]) === 'file';
+        }
+
+        return stripos($file, 'data:') !== 0;
     }
 }
